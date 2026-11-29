@@ -1,0 +1,22 @@
+# Build & Gradle
+.gradle/
+build/
+app/build/
+captures/
+*.apk
+*.aab
+*.ap_
+*.dex
+
+# IDE & Local config
+.idea/
+*.iml
+local.properties
+.DS_Store
+Thumbs.db
+
+# Keystores & secrets
+*.jks
+*.keystore
+secrets.properties
+google-services.json

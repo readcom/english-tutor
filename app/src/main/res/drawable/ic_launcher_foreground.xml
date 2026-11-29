@@ -1,0 +1,49 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- Stylizovaná konverzační bublina / štít -->
+    <path
+        android:pathData="M54,28 C38.5,28 26,38.8 26,52 C26,59.2 29.7,65.7 35.6,70.1 L32.5,79.5 L43.2,74.2 C46.6,75.4 50.2,76 54,76 C69.5,76 82,65.2 82,52 C82,38.8 69.5,28 54,28 Z"
+        android:strokeWidth="3.2"
+        android:strokeLineJoin="round">
+        <aapt:attr name="android:strokeColor">
+            <gradient
+                android:endX="82"
+                android:endY="76"
+                android:startX="26"
+                android:startY="28"
+                android:type="linear">
+                <item android:color="#FF38BDF8" android:offset="0" />
+                <item android:color="#FF2DD4BF" android:offset="1" />
+            </gradient>
+        </aapt:attr>
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:endX="82"
+                android:endY="76"
+                android:startX="26"
+                android:startY="28"
+                android:type="linear">
+                <item android:color="#2638BDF8" android:offset="0" />
+                <item android:color="#1A2DD4BF" android:offset="1" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Zvukové vlny hlasového AI lektora uvnitř bubliny -->
+    <path
+        android:pathData="M39,48 L39,56 M46.5,42 L46.5,62 M54,37 L54,67 M61.5,43 L61.5,61 M69,48 L69,56"
+        android:strokeColor="#FFF8FAFC"
+        android:strokeLineCap="round"
+        android:strokeWidth="4.2" />
+
+    <!-- Malá jiskra AI (accent dot) -->
+    <path
+        android:fillColor="#FF2DD4BF"
+        android:pathData="M73,33m-3.2,0a3.2,3.2 0,1 1,6.4 0a3.2,3.2 0,1 1,-6.4 0" />
+</vector>
