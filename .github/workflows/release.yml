@@ -1,0 +1,77 @@
+name: Build and Release EnglishTutor APK
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      changelog:
+        description: 'Popis změn pro OTA version.json a GitHub Release'
+        required: false
+        default: 'Opravy stability a vylepšení'
+
+permissions:
+  contents: write
+
+jobs:
+  build-release:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Build Debug APK
+        run: |
+          chmod +x ./gradlew
+          ./gradlew assembleDebug --no-daemon
+
+      - name: Prepare APK and OTA version.json
+        id: meta
+        env:
+          INPUT_CHANGELOG: ${{ github.event.inputs.changelog }}
+        run: |
+          VERSION_CODE=$(grep -E 'versionCode\s*=' app/build.gradle.kts | sed -E 's/.*=\s*([0-9]+).*/\1/')
+          VERSION_NAME=$(grep -E 'versionName\s*=' app/build.gradle.kts | sed -E 's/.*=\s*"([^"]+)".*/\1/')
+          TAG="v${VERSION_NAME}"
+          CHANGELOG="${INPUT_CHANGELOG:-Opravy stability a vylepšení}"
+
+          mkdir -p dist
+          cp app/build/outputs/apk/debug/app-debug.apk dist/EnglishTutor.apk
+
+          python3 -c '
+          import json, os
+          data = {
+              "versionCode": int(os.environ["VERSION_CODE"]),
+              "versionName": os.environ["VERSION_NAME"],
+              "apkUrl": f"https://github.com/{os.environ[\"GITHUB_REPOSITORY\"]}/releases/latest/download/EnglishTutor.apk",
+              "changelog": os.environ["CHANGELOG"]
+          }
+          with open("dist/version.json", "w", encoding="utf-8") as f:
+              json.dump(data, f, indent=4, ensure_ascii=False)
+          '
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "version_code=$VERSION_CODE" >> "$GITHUB_OUTPUT"
+          echo "version_name=$VERSION_NAME" >> "$GITHUB_OUTPUT"
+          echo "changelog=$CHANGELOG" >> "$GITHUB_OUTPUT"
+        shell: bash
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.meta.outputs.tag }}
+          name: English Tutor ${{ steps.meta.outputs.tag }} (build ${{ steps.meta.outputs.version_code }})
+          body: ${{ steps.meta.outputs.changelog }}
+          files: |
+            dist/EnglishTutor.apk
+            dist/version.json

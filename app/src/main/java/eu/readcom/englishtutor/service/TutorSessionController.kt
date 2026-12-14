@@ -18,11 +18,13 @@ import eu.readcom.englishtutor.gemini.VoiceTutorBackend
 import eu.readcom.englishtutor.gemini.VoiceTutorListener
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 enum class SessionPhase {
@@ -65,6 +67,7 @@ class TutorSessionController(
     val state: StateFlow<TutorUiState> = _state.asStateFlow()
 
     private var sessionStartedAtMillis: Long = 0L
+    private var connectJob: Job? = null
     private val userTurnBuffer = StringBuilder()
     private val tutorTurnBuffer = StringBuilder()
 
@@ -74,8 +77,13 @@ class TutorSessionController(
     }
 
     fun startSession(overrideScenario: String? = null) {
-        if (_state.value.phase == SessionPhase.CONNECTING || _state.value.phase == SessionPhase.ACTIVE) {
-            return
+        val currentPhase = _state.value.phase
+        if (currentPhase == SessionPhase.CONNECTING || currentPhase == SessionPhase.ACTIVE) {
+            if (overrideScenario != null && overrideScenario != _state.value.scenario) {
+                cleanupAudioAndSocket()
+            } else {
+                return
+            }
         }
         val apiKey = prefs.geminiApiKey
         if (apiKey.isBlank()) {
@@ -109,8 +117,11 @@ class TutorSessionController(
         // Spustit Foreground Service pro stabilní běh v autě i při vypnutém displeji
         DriveAutoMediaService.startForegroundSession(appContext)
 
-        scope.launch(Dispatchers.IO) {
+        connectJob?.cancel()
+        connectJob = scope.launch(Dispatchers.IO) {
             val recentWeakWords = db.weakWordDao().getRecentWeakWords(10).map { it.phrase }
+            if (!isActive || _state.value.phase != SessionPhase.CONNECTING) return@launch
+
             val systemPrompt = TutorPrompts.buildLiveSystemPrompt(
                 cefrLevel = prefs.cefrLevel,
                 scenario = scenario,
@@ -119,6 +130,10 @@ class TutorSessionController(
             )
 
             val btActive = audioRouter.activateCarHandsFree()
+            if (!isActive || _state.value.phase != SessionPhase.CONNECTING) {
+                audioRouter.releaseCarHandsFree()
+                return@launch
+            }
             _state.update { it.copy(isBluetoothHandsFree = btActive) }
 
             val config = VoiceSessionConfig(
@@ -130,18 +145,34 @@ class TutorSessionController(
 
             voiceBackend.connect(config, object : VoiceTutorListener {
                 override fun onConnected() {
-                    audioEngine.start(scope) { pcmChunk ->
-                        voiceBackend.sendUserAudio(pcmChunk)
+                    if (_state.value.phase != SessionPhase.CONNECTING) {
+                        cleanupAudioAndSocket()
+                        return
                     }
-                    _state.update {
-                        it.copy(
-                            phase = SessionPhase.ACTIVE,
-                            statusText = if (it.isBluetoothHandsFree) {
-                                "Živě přes hands-free auta"
-                            } else {
-                                "Živě přes mikrofon telefonu"
-                            }
-                        )
+                    try {
+                        audioEngine.start(scope) { pcmChunk ->
+                            voiceBackend.sendUserAudio(pcmChunk)
+                        }
+                        _state.update {
+                            it.copy(
+                                phase = SessionPhase.ACTIVE,
+                                statusText = if (it.isBluetoothHandsFree) {
+                                    "Živě přes hands-free auta"
+                                } else {
+                                    "Živě přes mikrofon telefonu"
+                                }
+                            )
+                        }
+                    } catch (e: Exception) {
+                        Log.e(TAG, "Failed to start audio engine", e)
+                        cleanupAudioAndSocket()
+                        _state.update {
+                            it.copy(
+                                phase = SessionPhase.IDLE,
+                                errorText = "Chyba audia/mikrofonu: ${e.message}",
+                                statusText = "Chyba audia"
+                            )
+                        }
                     }
                 }
 
@@ -222,7 +253,10 @@ class TutorSessionController(
 
     fun stopAndAnalyzeSession() {
         val currentPhase = _state.value.phase
-        if (currentPhase == SessionPhase.IDLE || currentPhase == SessionPhase.ANALYZING) return
+        if (currentPhase == SessionPhase.IDLE || currentPhase == SessionPhase.ANALYZING) {
+            cleanupAudioAndSocket()
+            return
+        }
 
         flushUserBuffer()
         flushTutorBuffer()
@@ -435,7 +469,10 @@ class TutorSessionController(
         }
     }
 
+    @Synchronized
     private fun cleanupAudioAndSocket() {
+        connectJob?.cancel()
+        connectJob = null
         audioEngine.stop()
         voiceBackend.disconnect()
         audioRouter.releaseCarHandsFree()

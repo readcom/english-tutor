@@ -55,6 +55,11 @@ class PcmAudioEngine {
             AudioFormat.ENCODING_PCM_16BIT,
             recBufSize
         )
+        if (recorder.state != AudioRecord.STATE_INITIALIZED) {
+            recorder.release()
+            isRunning.set(false)
+            throw IllegalStateException("AudioRecord se nepodařilo inicializovat (chybí oprávnění nebo je mikrofon obsazen).")
+        }
         audioRecord = recorder
 
         // HW potlačení ozvěny a šumu (kritické při jízdě v autě)
@@ -92,6 +97,11 @@ class PcmAudioEngine {
             .setBufferSizeInBytes(maxOf(minPlayBuf * 2, 16384))
             .setTransferMode(AudioTrack.MODE_STREAM)
             .build()
+        if (track.state != AudioTrack.STATE_INITIALIZED) {
+            track.release()
+            stop()
+            throw IllegalStateException("AudioTrack se nepodařilo inicializovat.")
+        }
         audioTrack = track
         track.play()
 
@@ -116,9 +126,18 @@ class PcmAudioEngine {
         recordJob = scope.launch(Dispatchers.IO) {
             val buffer = ByteArray(INPUT_CHUNK_BYTES)
             while (isActive && isRunning.get()) {
-                val read = recorder.read(buffer, 0, buffer.size)
-                if (read > 0 && !isMuted.get()) {
-                    onAudioChunk(buffer.copyOf(read))
+                try {
+                    val read = recorder.read(buffer, 0, buffer.size)
+                    if (read > 0 && !isMuted.get()) {
+                        onAudioChunk(buffer.copyOf(read))
+                    } else if (read < 0) {
+                        break
+                    }
+                } catch (e: Exception) {
+                    if (isRunning.get()) {
+                        Log.e(TAG, "Record error", e)
+                    }
+                    break
                 }
             }
         }

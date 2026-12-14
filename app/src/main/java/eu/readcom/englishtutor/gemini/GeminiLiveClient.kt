@@ -203,11 +203,13 @@ class GeminiLiveClient(
 
     override fun disconnect() {
         setupComplete.set(false)
+        listener = null
+        val ws = webSocket
+        webSocket = null
         try {
-            webSocket?.close(1000, "Session ended")
+            ws?.close(1000, "Session ended")
         } catch (_: Exception) {
         }
-        webSocket = null
     }
 
     companion object {

@@ -8,6 +8,7 @@ import android.content.Context
 import android.content.Intent
 import android.os.Build
 import android.os.Looper
+import android.util.Log
 import androidx.annotation.OptIn
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
@@ -125,9 +126,9 @@ class DriveAutoMediaService : MediaLibraryService() {
             controller.state.collect { uiState ->
                 bridgePlayer.syncState(uiState)
                 if (uiState.phase == SessionPhase.ACTIVE || uiState.phase == SessionPhase.CONNECTING) {
-                    startForeground(NOTIFICATION_ID, buildNotification(uiState))
+                    safeStartForeground(uiState)
                 } else {
-                    stopForeground(STOP_FOREGROUND_DETACH)
+                    stopForeground(STOP_FOREGROUND_REMOVE)
                 }
             }
         }
@@ -135,7 +136,7 @@ class DriveAutoMediaService : MediaLibraryService() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_START_FOREGROUND) {
-            startForeground(NOTIFICATION_ID, buildNotification(controller.state.value))
+            safeStartForeground(controller.state.value)
         }
         return super.onStartCommand(intent, flags, startId)
     }
@@ -145,10 +146,22 @@ class DriveAutoMediaService : MediaLibraryService() {
     }
 
     override fun onDestroy() {
+        val phase = controller.state.value.phase
+        if (phase == SessionPhase.ACTIVE || phase == SessionPhase.CONNECTING) {
+            controller.stopAndAnalyzeSession()
+        }
         serviceScope.cancel()
         mediaLibrarySession?.release()
         mediaLibrarySession = null
         super.onDestroy()
+    }
+
+    private fun safeStartForeground(uiState: TutorUiState) {
+        try {
+            startForeground(NOTIFICATION_ID, buildNotification(uiState))
+        } catch (e: Exception) {
+            Log.e(TAG, "Unable to start foreground service", e)
+        }
     }
 
     private fun ensureNotificationChannel() {
@@ -198,6 +211,10 @@ class DriveAutoMediaService : MediaLibraryService() {
             val commands = Player.Commands.Builder()
                 .addAll(
                     Player.COMMAND_PLAY_PAUSE,
+                    Player.COMMAND_STOP,
+                    Player.COMMAND_PREPARE,
+                    Player.COMMAND_SET_MEDIA_ITEM,
+                    Player.COMMAND_CHANGE_MEDIA_ITEMS,
                     Player.COMMAND_SEEK_TO_NEXT,
                     Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM,
                     Player.COMMAND_SEEK_TO_PREVIOUS,
@@ -205,6 +222,16 @@ class DriveAutoMediaService : MediaLibraryService() {
                     Player.COMMAND_GET_CURRENT_MEDIA_ITEM,
                     Player.COMMAND_GET_TIMELINE,
                     Player.COMMAND_GET_METADATA
+                )
+                .build()
+
+            val prevActionItem = MediaItemData.Builder("action_prev")
+                .setMediaMetadata(
+                    MediaMetadata.Builder()
+                        .setTitle("Vysvětlit chybu česky")
+                        .setArtist("English Tutor")
+                        .setIsPlayable(true)
+                        .build()
                 )
                 .build()
 
@@ -218,13 +245,50 @@ class DriveAutoMediaService : MediaLibraryService() {
                 )
                 .build()
 
+            val nextActionItem = MediaItemData.Builder("action_next")
+                .setMediaMetadata(
+                    MediaMetadata.Builder()
+                        .setTitle("Další podtéma")
+                        .setArtist("English Tutor")
+                        .setIsPlayable(true)
+                        .build()
+                )
+                .build()
+
             return State.Builder()
                 .setAvailableCommands(commands)
                 .setPlayWhenReady(isPlaying, Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST)
                 .setPlaybackState(if (isPlaying) Player.STATE_READY else Player.STATE_IDLE)
-                .setPlaylist(listOf(currentItem))
-                .setCurrentMediaItemIndex(0)
+                .setPlaylist(listOf(prevActionItem, currentItem, nextActionItem))
+                .setCurrentMediaItemIndex(1)
                 .build()
+        }
+
+        override fun handlePrepare(): ListenableFuture<*> {
+            return Futures.immediateVoidFuture()
+        }
+
+        override fun handleStop(): ListenableFuture<*> {
+            controller.stopAndAnalyzeSession()
+            invalidateState()
+            return Futures.immediateVoidFuture()
+        }
+
+        override fun handleSetMediaItems(
+            mediaItems: List<MediaItem>,
+            startIndex: Int,
+            startPositionMs: Long
+        ): ListenableFuture<*> {
+            val selectedId = mediaItems.firstOrNull()?.mediaId.orEmpty()
+            if (selectedId.startsWith(SCENARIO_PREFIX)) {
+                val idx = selectedId.removePrefix(SCENARIO_PREFIX).toIntOrNull()
+                val scenario = idx?.let { TutorPrompts.DEFAULT_SCENARIOS.getOrNull(it) }
+                if (scenario != null) {
+                    controller.selectScenario(scenario)
+                }
+            }
+            invalidateState()
+            return Futures.immediateVoidFuture()
         }
 
         override fun handleSetPlayWhenReady(playWhenReady: Boolean): ListenableFuture<*> {
@@ -233,6 +297,7 @@ class DriveAutoMediaService : MediaLibraryService() {
             } else {
                 controller.stopAndAnalyzeSession()
             }
+            invalidateState()
             return Futures.immediateVoidFuture()
         }
 
@@ -246,12 +311,21 @@ class DriveAutoMediaService : MediaLibraryService() {
                 Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM -> controller.requestExplainLastMistake()
                 Player.COMMAND_SEEK_TO_NEXT,
                 Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM -> controller.requestNextTopic()
+                else -> {
+                    if (mediaItemIndex == 0) {
+                        controller.requestExplainLastMistake()
+                    } else if (mediaItemIndex == 2) {
+                        controller.requestNextTopic()
+                    }
+                }
             }
+            invalidateState()
             return Futures.immediateVoidFuture()
         }
     }
 
     companion object {
+        private const val TAG = "DriveAutoMediaService"
         private const val ROOT_ID = "englishtutor_root"
         private const val SCENARIO_PREFIX = "scenario_"
         private const val CHANNEL_ID = "englishtutor_voice_channel"
