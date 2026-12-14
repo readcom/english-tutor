@@ -56,16 +56,18 @@ jobs:
           VERSION_NAME=$(grep -E 'versionName\s*=' app/build.gradle.kts | sed -E 's/.*=\s*"([^"]+)".*/\1/')
           TAG="v${VERSION_NAME}"
           CHANGELOG="${INPUT_CHANGELOG:-Opravy stability a vylepšení}"
+          export VERSION_CODE VERSION_NAME CHANGELOG
 
           mkdir -p dist
           cp app/build/outputs/apk/debug/app-debug.apk dist/EnglishTutor.apk
 
           python3 -c '
           import json, os
+          repo = os.environ["GITHUB_REPOSITORY"]
           data = {
               "versionCode": int(os.environ["VERSION_CODE"]),
               "versionName": os.environ["VERSION_NAME"],
-              "apkUrl": f"https://github.com/{os.environ[\"GITHUB_REPOSITORY\"]}/releases/latest/download/EnglishTutor.apk",
+              "apkUrl": f"https://github.com/{repo}/releases/latest/download/EnglishTutor.apk",
               "changelog": os.environ["CHANGELOG"]
           }
           with open("dist/version.json", "w", encoding="utf-8") as f:
